@@ -1,0 +1,40 @@
+name: Deploy Backend API
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    name: Backend Build & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: 'backend/package-lock.json'
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ./backend
+
+      - name: Verify TypeScript compilation
+        run: npx tsc --noEmit
+        working-directory: ./backend
+
+      - name: Build backend application
+        run: npm run build --if-present
+        working-directory: ./backend
+
+      - name: Build Docker Container
+        run: |
+          docker build -t kmt-connect-backend:latest ./backend

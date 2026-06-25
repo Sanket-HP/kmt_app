@@ -1,0 +1,161 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && getUserData().role == 'admin';
+    }
+
+    function isDriver() {
+      return isAuthenticated() && getUserData().role == 'driver';
+    }
+
+    function isConductor() {
+      return isAuthenticated() && getUserData().role == 'conductor';
+    }
+
+    // 1. Users collection rules
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // 2. Stops collection rules
+    match /stops/{stopId} {
+      allow read: if true; // Publicly readable for route planning
+      allow write: if isAdmin();
+    }
+
+    // 3. Routes collection rules
+    match /routes/{routeId} {
+      allow read: if true; // Publicly readable for timetable and stops lookup
+      allow write: if isAdmin();
+    }
+
+    // 4. Buses collection rules
+    match /buses/{busId} {
+      allow read: if true; // Anyone can read bus location/status
+      allow write: if isAdmin() || isDriver() || isConductor();
+    }
+
+    // 5. Trips collection rules
+    match /trips/{tripId} {
+      allow read: if true; // Publicly readable for live bus tracking
+      allow write: if false; // Forced to proceed exclusively via backend API verification
+    }
+
+    // 6. Tickets collection rules
+    match /tickets/{ticketId} {
+      // Passenger can read their own, conductor scans them, admin manages all
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.passengerId || isConductor() || isAdmin());
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.passengerId;
+      allow update: if isAuthenticated() && (isConductor() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // 7. Passes collection rules
+    match /passes/{passId} {
+      // Passenger can read their own, conductor scans them, admin manages all
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.passengerId || isConductor() || isAdmin());
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.passengerId;
+      allow update: if isAuthenticated() && (isConductor() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // 8. Notifications collection rules
+    match /notifications/{notificationId} {
+      allow read: if true; // Alerts/delays are public
+      allow write: if isAdmin() || isDriver(); // Drivers can post delay notifications, admin can post any
+    }
+
+    // 9. Feedback collection rules
+    match /feedback/{feedbackId} {
+      allow read: if isAdmin(); // Admin reads feedback
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if isAdmin();
+    }
+
+    // 10. Emergency SOS collection rules
+    match /emergencyRequests/{sosId} {
+      allow read: if isAuthenticated(); // Publicly accessible to alerts on client or admin panel
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
+      allow update: if isAdmin() || isDriver() || isConductor(); // rescue updates status
+      allow delete: if isAdmin();
+    }
+
+    // 11. Fares collection rules
+    match /fares/{docId} {
+      allow read: if true; // Accessible for passenger routing calculations
+      allow write: if isAdmin();
+    }
+
+    // 12. Incidents collection rules
+    match /incidents/{incidentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (isConductor() || isDriver() || isAdmin());
+    }
+
+    // Schema validation helpers
+    function isValidTransaction(data) {
+      return data.transactionId is string
+        && data.orderId is string
+        && data.amount is number
+        && data.paymentMethod in ['card', 'upi', 'netbanking', 'wallet']
+        && data.status in ['success', 'failed', 'refunded']
+        && data.timestamp is int
+        && data.payerName is string
+        && data.payerPhone is string
+        && data.payerEmail is string
+        && data.userId is string;
+    }
+
+    function isValidInvoice(data) {
+      return data.invoiceId is string
+        && data.transactionId is string
+        && data.userId is string
+        && data.billingName is string
+        && data.billingPhone is string
+        && data.itemDescription is string
+        && data.subTotal is number
+        && data.cgstAmount is number
+        && data.sgstAmount is number
+        && data.totalAmount is number
+        && data.timestamp is int;
+    }
+
+    // 13. Transactions collection rules
+    match /transactions/{transactionId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false; // Forced to proceed exclusively via backend API verification
+    }
+
+    // 14. Invoices collection rules
+    match /invoices/{invoiceId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false; // Forced to proceed exclusively via backend API verification
+    }
+
+    // 15. System Logs rules
+    match /logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+  }
+}
